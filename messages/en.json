@@ -191,6 +191,7 @@
     "alerts": {
       "noClientId": "Client ID not available",
       "updateSuccess": "Customer updated successfully",
+      "confirmRemoveAllFarms": "You are about to remove all farms from this customer ({count}). Do you want to continue?",
       "updateError": "Error updating customer"
     }, 
     "errors": {

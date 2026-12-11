@@ -171,11 +171,16 @@ export interface ClientDAO {
     phone?: string;
     address?: string;
     birthDate?: string;           // Fecha de nacimiento (YYYY-MM-DD)
-    farmName?: string;            // Nombre de la finca
-    farmVereda?: string;          // Vereda donde está la finca
-    farmTotalHectares?: number;   // Hectáreas totales de la finca
-    farmCoffeeHectares?: number;  // Hectáreas sembradas en café
-    coffeeTrees?: number;         // Número de árboles de café
+    farms?: FarmDAO[];            // Fincas del cliente (puede tener varias)
+}
+
+export interface FarmDAO {
+    id?: string;
+    name?: string | null;            // Nombre de la finca
+    vereda?: string | null;          // Vereda donde está la finca
+    totalHectares?: number | null;   // Hectáreas totales de la finca
+    coffeeHectares?: number | null;  // Hectáreas sembradas en café
+    coffeeTrees?: number | null;     // Número de árboles de café
 }
 
 export interface SupplierDAO {

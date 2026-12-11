@@ -1,185 +1,116 @@
 'use client'
 
-import { useEffect, useState, useRef, useCallback } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { useTranslations, useLocale } from "next-intl";
 
 import CustomerForm from "./CustomerForm";
 import CustomerFormEdit from "./CustomerFormEdit";
 import Toolbar from "@/components/organisms/ToolBar";
-import EmptyState from '@/components/molecules/EmptyState'; 
+import EmptyState from '@/components/molecules/EmptyState';
 import TableFilter from "@/components/molecules/TableFilter";
 import CustomTable from "@/components/organisms/CustomTable";
 import SearchBarUniversal from "@/components/molecules/SearchBar";
-import { getListCustomers, deleteCustomers } from "@/request/users";
+import { getCustomersPage, deleteCustomers } from "@/request/users";
 import CustomModalNoButton from "@/components/organisms/CustomModalNoButton";
-import { 
-    ClientDAO, 
-    CreatedInvoice, 
-    EmployeeDAO, 
-    ProductDAO, 
-    SupplierDAO 
-} from "@/types/Api";
+import { usePaginatedFetch } from "@/hooks/usePaginatedFetch";
+import { ClientDAO } from "@/types/Api";
 
-const toOptionalNumber = (value?: string) => (value ? Number(value) : undefined);
+const PAGE_SIZE = 10;
+
+// Texto de la tabla: nombres de fincas y veredas (sin repetir) separados por " / "
+const joinUnique = (values: (string | null | undefined)[]) =>
+    Array.from(new Set(values.filter((v): v is string => !!v && v.trim() !== ""))).join(" / ");
+
+// Columna de la tabla -> campo por el que ordena el servidor
+const SORT_FIELDS: Record<string, string> = {
+    identification: "identification",
+    "first name": "firstName",
+    "middle name": "middleName",
+    "last name": "lastName",
+    "second last name": "secondLastName",
+    phone: "phone",
+};
+
+const formatClient = (client: ClientDAO) => ({
+    id: client.id,
+    identification: client.identification,
+    "first name": client.firstName,
+    "middle name": client.middleName || "",
+    "last name": client.lastName,
+    "second last name": client.secondLastName || "",
+    phone: client.phone || "",
+    "birth date": client.birthDate || "",
+    "farm name": joinUnique((client.farms ?? []).map((farm) => farm.name)),
+    "farm vereda": joinUnique((client.farms ?? []).map((farm) => farm.vereda)),
+});
 
 export default function ScreenCustomers() {
     const router = useRouter();
     const t = useTranslations("customers");
     const locale = useLocale();
 
-    const initialFetchDone = useRef(false);
-    const [isLoading, setIsLoading] = useState(false);
     const [isModalOpen, setIsModalOpen] = useState(false);
     const [isAddModalOpen, setIsAddModalOpen] = useState(false);
-    const [clients, setClients] = useState<{ [key: string]: string }[]>([]);
     const [currentClient, setCurrentClient] = useState<ClientDAO | null>(null);
-    const [initialClients, setInitialClients] = useState<{ [key: string]: string }[]>([]);
-    const [currentSort, setCurrentSort] = useState<{field: string, direction: 'asc' | 'desc'} | null>(null);
+    const [currentSort, setCurrentSort] = useState<{ field: string, direction: 'asc' | 'desc' } | null>(null);
     const [searchTerm, setSearchTerm] = useState("");
-    
+    // Término que se envía al servidor: espera a que el usuario deje de escribir
+    const [search, setSearch] = useState("");
+
     useEffect(() => {
-        if (!initialFetchDone.current) {
-            fetchAllClients();
-            initialFetchDone.current = true;
-        }
-    }, []);
+        const term = searchTerm.trim();
+        const timer = setTimeout(() => setSearch(term.length >= 2 ? term : ""), 400);
+        return () => clearTimeout(timer);
+    }, [searchTerm]);
 
-    const fetchAllClients = async () => {
-        if (isLoading) return; 
-        
-        setIsLoading(true);
-        try {
-            const res = await getListCustomers();
-            if (res && Array.isArray(res)) {
-                const formattedData = formatClients(res);
-                setInitialClients(formattedData);
-                
-                if(currentSort) {
-                    const sortedData = sortCustomers(formattedData, currentSort.field, currentSort.direction);
-                    setClients(sortedData);
-                } else {
-                    setClients(formattedData);
-                }
-            }
-        } catch (err) {
-            console.error('Error al obtener clientes:', err);
-        } finally {
-            setIsLoading(false);
-        }
-    };
+    // Búsqueda, orden y paginación se resuelven en el servidor (10 por página)
+    const fetchPage = useCallback(
+        (page: number, limit: number) => getCustomersPage({
+            page,
+            limit,
+            search: search || undefined,
+            sortBy: currentSort ? SORT_FIELDS[currentSort.field] : undefined,
+            sortDir: currentSort?.direction,
+        }),
+        [search, currentSort],
+    );
 
-    // 1. ACTUALIZADO: Mapeo de segundos nombres y apellidos
-    const formatClients = (clientList: ClientDAO[]) => {
-        return clientList.map((client) => ({
-            id: client.id,
-            identification: client.identification,
-            "first name": client.firstName,
-            "middle name": client.middleName || "",
-            "last name": client.lastName,
-            "second last name": client.secondLastName || "",
-            phone: client.phone || "",
-            "birth date": client.birthDate || "",
-            "farm name": client.farmName || "",
-            "farm vereda": client.farmVereda || "",
-            "farm total hectares": client.farmTotalHectares?.toString() ?? "",
-            "farm coffee hectares": client.farmCoffeeHectares?.toString() ?? "",
-            "coffee trees": client.coffeeTrees?.toString() ?? "",
-        }));
-    };
+    const {
+        data: rawClients, loading: isLoading, error, page, totalPages, total, goToPage, refresh,
+    } = usePaginatedFetch<ClientDAO>(fetchPage, PAGE_SIZE, [search, currentSort]);
 
-    const sortCustomers = (data: { [key: string]: string }[], field: string, direction: 'asc' | 'desc') => {
-        return [...data].sort((a, b) => {
-            if (a[field] < b[field]) return direction === 'asc' ? -1 : 1;
-            if (a[field] > b[field]) return direction === 'asc' ? 1 : -1;
-            return 0;
-        });
-    };
-
-    const handleClientsFound = useCallback((results: ProductDAO[] | EmployeeDAO[] | SupplierDAO[] | ClientDAO[] | CreatedInvoice[]) => {
-        const clientsResults = results.filter((result): result is ClientDAO => 
-            'firstName' in result && 'lastName' in result && 'identification' in result && 'phone' in result
-        );
-        
-        if (clientsResults.length > 0) {
-            const formattedData = formatClients(clientsResults);
-            
-            if (currentSort) {
-                const sortedData = sortCustomers(formattedData, currentSort.field, currentSort.direction);
-                setClients(sortedData);
-            } else {
-                setClients(formattedData);
-            }
-        } else if (searchTerm && searchTerm.length >= 2) {
-            setClients([{
-                id: "no-results",
-                identification: "",
-                "first name": "",
-                "middle name": "",
-                "last name": `No se encontraron clientes para: "${searchTerm}"`,
-                "second last name": "",
-                phone: "",
-                "farm name": "",
-                "farm vereda": "",
-            }]);
-        } else {
-            if (currentSort) {
-                const sortedData = sortCustomers([...initialClients], currentSort.field, currentSort.direction);
-                setClients(sortedData);
-            } else {
-                setClients([...initialClients]);
-            }
-        }
-    }, [currentSort, initialClients, searchTerm]);
+    const clients = rawClients.map(formatClient);
 
     const handleSort = useCallback((field: string, direction: 'asc' | 'desc') => {
         setCurrentSort({ field, direction });
-        const sortedClients = sortCustomers([...clients], field, direction);
-        setClients(sortedClients);
-    }, [clients]);
+    }, []);
 
-    // 2. ACTUALIZADO: Manejador de edición con nuevos campos
+    // Edición: usa el cliente original para conservar sus fincas
     const handleEditClient = (clientId: string) => {
-        const clientToEdit = initialClients.find(client => client.id === clientId);
+        const clientToEdit = rawClients.find(client => client.id === clientId);
         if (clientToEdit) {
-            setCurrentClient({
-                id: clientToEdit.id,
-                tenantId: "", 
-                identification: clientToEdit.identification,
-                firstName: clientToEdit["first name"],
-                middleName: clientToEdit["middle name"], // Agregado
-                lastName: clientToEdit["last name"],
-                secondLastName: clientToEdit["second last name"], // Agregado
-                phone: clientToEdit["phone"],
-                birthDate: clientToEdit["birth date"],
-                farmName: clientToEdit["farm name"],
-                farmVereda: clientToEdit["farm vereda"],
-                farmTotalHectares: toOptionalNumber(clientToEdit["farm total hectares"]),
-                farmCoffeeHectares: toOptionalNumber(clientToEdit["farm coffee hectares"]),
-                coffeeTrees: toOptionalNumber(clientToEdit["coffee trees"]),
-            } as ClientDAO);
+            setCurrentClient(clientToEdit);
             setIsModalOpen(true);
         }
     };
 
     const handleViewClient = (clientId: string) => {
-        const clientToView = initialClients.find(client => client.id === clientId);
-        if (clientToView) {
-            router.push(`/${locale}/users/customers/${clientId}`);
-        }
+        router.push(`/${locale}/users/customers/${clientId}`);
     };
 
     const handleDeleteClient = (clientId: string) => {
         deleteCustomers(clientId)
             .then(() => {
-                fetchAllClients();
+                // Si era el último de la página, volver a la anterior
+                if (rawClients.length === 1 && page > 1) goToPage(page - 1);
+                else refresh();
             })
             .catch((err) => {
                 console.error("Error al eliminar cliente:", err);
-             });
+            });
     };
 
-    // 3. ACTUALIZADO: Cabeceras de la tabla con los nuevos campos
     const tableHeaders = [
         { label: t("table.id"), key: "id"},
         { label: t("table.identification"), key: "identification"},
@@ -191,80 +122,93 @@ export default function ScreenCustomers() {
         { label: "Finca", key: "farm name"},
         { label: "Vereda", key: "farm vereda"},
     ];
+    // Solo se ofrecen para ordenar las columnas que el servidor sabe ordenar
+    const sortableHeaders = tableHeaders.filter((h) => h.key in SORT_FIELDS);
+
+    const showNoResults = !isLoading && !error && search !== "" && total === 0;
 
     return (
         <div className="container mx-auto">
             <Toolbar
                 title={t("title")}
-                onAddNew={() => setIsAddModalOpen(true)} 
+                onAddNew={() => setIsAddModalOpen(true)}
             />
-            
-            <CustomModalNoButton 
-                isOpen={isAddModalOpen} 
+
+            <CustomModalNoButton
+                isOpen={isAddModalOpen}
                 onClose={() => {
                     setIsAddModalOpen(false);
-                    fetchAllClients();
-                }} 
+                    refresh();
+                }}
                 title={t("add")}
             >
-                <CustomerForm 
+                <CustomerForm
                     onSuccess={() => {
                         setIsAddModalOpen(false);
-                        fetchAllClients();
-                    }} 
+                        refresh();
+                    }}
                 />
             </CustomModalNoButton>
-            
+
             <div className="flex justify-between items-center mb-4 mt-4">
                 <div className="w-72">
-                    <SearchBarUniversal 
-                        onResultsFound={handleClientsFound} 
+                    <SearchBarUniversal
+                        remote={false}
                         showResults={false}
-                        placeholder={t("add")}
+                        placeholder="Buscar por nombre, cédula, finca..."
                         searchType="clients"
                         onSearchTermChange={setSearchTerm}
                     />
                 </div>
-                <TableFilter 
-                    headers={tableHeaders} 
-                    onSort={handleSort} 
+                <TableFilter
+                    headers={sortableHeaders}
+                    onSort={handleSort}
                 />
             </div>
-            
+
             {isLoading && (
                 <p className="text-[10px] font-bold uppercase tracking-widest mb-2" style={{ color: "rgba(74,127,255,0.6)" }}>{t("loading")}</p>
             )}
-            
-            {searchTerm && searchTerm.length >= 2 && clients.length === 1 && clients[0].id === "no-results" ? (
-                <EmptyState 
-                    message={t("noResults")} 
-                    searchTerm={searchTerm} 
+            {error && (
+                <p className="text-xs font-bold mb-2 text-red-400">Error al cargar clientes: {error}</p>
+            )}
+
+            {showNoResults ? (
+                <EmptyState
+                    message={t("noResults")}
+                    searchTerm={search}
                 />
             ) : (
                 <CustomTable
                     title={t("listTitle")}
                     headers={tableHeaders}
                     options={true}
-                    data={clients.filter(c => c.id !== "no-results")}
+                    data={clients}
                     contextType="clients"
                     customActions={{
                         edit: handleEditClient,
                         view: handleViewClient,
                         delete: handleDeleteClient,
                     }}
+                    serverPagination={{
+                        currentPage: page,
+                        totalPages,
+                        total,
+                        onPageChange: goToPage,
+                        loading: isLoading,
+                    }}
                 />
             )}
-            
-            <CustomModalNoButton 
-                isOpen={isModalOpen} 
+
+            <CustomModalNoButton
+                isOpen={isModalOpen}
                 onClose={() => {
-                    setIsModalOpen(false); 
-                    setTimeout(() => fetchAllClients(), 0);
+                    setIsModalOpen(false);
+                    setTimeout(() => refresh(), 0);
                 }}
                 title={t("edit")}
             >
-                {/* 4. ACTUALIZADO: Pasando datos completos al formulario de edición */}
-                <CustomerFormEdit 
+                <CustomerFormEdit
                     client={currentClient ? {
                         id: currentClient.id,
                         identification: currentClient.identification,
@@ -274,16 +218,12 @@ export default function ScreenCustomers() {
                         secondLastName: currentClient.secondLastName || "",
                         phone: currentClient.phone || "",
                         birthDate: currentClient.birthDate,
-                        farmName: currentClient.farmName,
-                        farmVereda: currentClient.farmVereda,
-                        farmTotalHectares: currentClient.farmTotalHectares,
-                        farmCoffeeHectares: currentClient.farmCoffeeHectares,
-                        coffeeTrees: currentClient.coffeeTrees,
+                        farms: currentClient.farms ?? [],
                     } : undefined}
                     onSuccess={() => {
-                        fetchAllClients();
+                        refresh();
                         setIsModalOpen(false);
-                    }} 
+                    }}
                 />
             </CustomModalNoButton>
         </div>

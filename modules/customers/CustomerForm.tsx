@@ -10,6 +10,7 @@ import Input from "@/components/atoms/Input";
 import { createCustomer } from "@/request/users";
 import CustomButton from "@/components/atoms/CustomButton";
 import { customertSchema } from "@/schemes/customerScheme";
+import FarmFields, { FarmFormData } from "./FarmFields";
 
 type CustomerFormData = {
     tenantId: string;
@@ -20,11 +21,7 @@ type CustomerFormData = {
     secondLastName?: string;
     phone?: string;
     birthDate: string;
-    farmName: string;
-    farmVereda: string;
-    farmTotalHectares: number;
-    farmCoffeeHectares: number;
-    coffeeTrees: number;
+    farms: FarmFormData[];
 };
 
 interface CustomerFormProps {
@@ -42,11 +39,13 @@ const CustomerForm = forwardRef<HTMLFormElement, CustomerFormProps>(
 
     const {
         register,
+        control,
         handleSubmit,
         reset,
         formState: { errors },
     } = useForm<CustomerFormData>({
         resolver: zodResolver(createCustomerSchema),
+        defaultValues: { farms: [] },
     });
 
     const onSubmit = async (data: CustomerFormData) => {
@@ -149,66 +148,8 @@ type="date"
                 )}
             </div>
 
-            <div>
-                <label className="text-[10px] font-bold uppercase tracking-widest block mb-1" style={{ color: "rgba(255,255,255,0.4)" }}>Nombre de la Finca</label>
-                <Input
-placeholder="Ej: La Esperanza"
-                    {...register("farmName")}
-                />
-                {errors.farmName && (
-                    <p className="text-red-500 text-xs">{errors.farmName.message}</p>
-                )}
-            </div>
-
-            <div>
-                <label className="text-[10px] font-bold uppercase tracking-widest block mb-1" style={{ color: "rgba(255,255,255,0.4)" }}>Vereda de la Finca</label>
-                <Input
-placeholder="Ingrese la vereda"
-                    {...register("farmVereda")}
-                />
-                {errors.farmVereda && (
-                    <p className="text-red-500 text-xs">{errors.farmVereda.message}</p>
-                )}
-            </div>
-
-            <div>
-                <label className="text-[10px] font-bold uppercase tracking-widest block mb-1" style={{ color: "rgba(255,255,255,0.4)" }}>Hectáreas Totales</label>
-                <Input
-type="number"
-                    step="0.01"
-                    min="0"
-                    {...register("farmTotalHectares")}
-                />
-                {errors.farmTotalHectares && (
-                    <p className="text-red-500 text-xs">{errors.farmTotalHectares.message}</p>
-                )}
-            </div>
-
-            <div>
-                <label className="text-[10px] font-bold uppercase tracking-widest block mb-1" style={{ color: "rgba(255,255,255,0.4)" }}>Hectáreas en Café</label>
-                <Input
-type="number"
-                    step="0.01"
-                    min="0"
-                    {...register("farmCoffeeHectares")}
-                />
-                {errors.farmCoffeeHectares && (
-                    <p className="text-red-500 text-xs">{errors.farmCoffeeHectares.message}</p>
-                )}
-            </div>
-
-            <div>
-                <label className="text-[10px] font-bold uppercase tracking-widest block mb-1" style={{ color: "rgba(255,255,255,0.4)" }}>Número de Árboles de Café</label>
-                <Input
-type="number"
-                    step="1"
-                    min="0"
-                    {...register("coffeeTrees")}
-                />
-                {errors.coffeeTrees && (
-                    <p className="text-red-500 text-xs">{errors.coffeeTrees.message}</p>
-                )}
-            </div>
+            {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
+            <FarmFields control={control as any} register={register as any} errors={errors as any} />
 
             <div className="col-span-2 flex justify-end gap-2 mt-4">
                 <CustomButton
