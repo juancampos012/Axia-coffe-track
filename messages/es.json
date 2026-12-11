@@ -194,6 +194,7 @@
     "alerts": {
       "noClientId": "ID de cliente no disponible",
       "updateSuccess": "Cliente actualizado correctamente",
+      "confirmRemoveAllFarms": "Vas a quitar todas las fincas de este cliente ({count}). ¿Deseas continuar?",
       "updateError": "Error al actualizar el cliente"
     },
     "errors": {

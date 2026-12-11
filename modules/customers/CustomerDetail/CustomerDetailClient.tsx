@@ -15,17 +15,14 @@ export default function CustomerDetailClient({ customer }: CustomerDetailClientP
     const router = useRouter();
     const t = useTranslations("customerDetail");
 
-    const formatNumber = (value?: number) => (value != null ? value.toLocaleString("es-CO") : undefined);
+    const formatNumber = (value?: number | null) => (value != null ? value.toLocaleString("es-CO") : undefined);
+    const farms = customer.farms ?? [];
 
     const infoCards = [
         { icon: CreditCard, label: t("identification"), value: customer.identification },
         { icon: Phone, label: "Teléfono", value: customer.phone },
         { icon: Calendar, label: "Fecha de nacimiento", value: customer.birthDate?.slice(0, 10) },
-        { icon: Home, label: "Finca", value: customer.farmName },
-        { icon: MapPin, label: "Vereda", value: customer.farmVereda },
-        { icon: Map, label: "Hectáreas totales", value: formatNumber(customer.farmTotalHectares) },
-        { icon: Sprout, label: "Hectáreas en café", value: formatNumber(customer.farmCoffeeHectares) },
-        { icon: TreePine, label: "Árboles de café", value: formatNumber(customer.coffeeTrees) },
+        { icon: Home, label: "Fincas", value: String(farms.length) },
     ];
 
     return (
@@ -91,6 +88,40 @@ export default function CustomerDetailClient({ customer }: CustomerDetailClientP
                     </div>
                 ))}
             </div>
+
+            {farms.map((farm, index) => {
+                const farmCards = [
+                    { icon: MapPin, label: "Vereda", value: farm.vereda },
+                    { icon: Map, label: "Hectáreas totales", value: formatNumber(farm.totalHectares) },
+                    { icon: Sprout, label: "Hectáreas en café", value: formatNumber(farm.coffeeHectares) },
+                    { icon: TreePine, label: "Árboles de café", value: formatNumber(farm.coffeeTrees) },
+                ];
+                return (
+                    <div key={farm.id ?? index} className="mt-6">
+                        <div className="flex items-center gap-2 mb-3">
+                            <Home size={14} style={{ color: "rgba(74,127,255,0.7)" }} />
+                            <h4 className="text-sm font-bold text-white" style={{ fontFamily: "Syne, sans-serif" }}>
+                                {farm.name || `Finca ${index + 1}`}
+                            </h4>
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                            {farmCards.map(({ icon: Icon, label, value }) => (
+                                <div
+                                    key={label}
+                                    className="p-5 rounded-2xl"
+                                    style={{ background: "rgba(255,255,255,0.03)", border: "1px solid rgba(30,60,139,0.25)" }}
+                                >
+                                    <div className="flex items-center gap-2 mb-3">
+                                        <Icon size={14} style={{ color: "rgba(74,127,255,0.7)" }} />
+                                        <span className="text-[9px] font-bold uppercase tracking-widest" style={{ color: "rgba(255,255,255,0.3)" }}>{label}</span>
+                                    </div>
+                                    <p className="text-sm text-white font-medium">{value || "—"}</p>
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                );
+            })}
         </div>
     );
 }

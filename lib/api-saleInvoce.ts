@@ -1,5 +1,6 @@
 import { CreatedInvoice, Venta } from "@/types/Api";
 import { envVariables } from "@/utils/config";
+import type { PaginatedResponse } from "@/hooks/usePaginatedFetch";
 
 const fetchWithCredentials = async <T>(url: string, options: RequestInit): Promise<T> => {
   const response = await fetch(url, {
@@ -44,6 +45,30 @@ export const searchInvoicesByDateRange = async (
       "Content-Type": "application/json",
     },
   });
+};
+
+/** Una página de facturas del rango de fechas (paginación y orden en el servidor) */
+export const searchInvoicesByDateRangePage = async (params: {
+  startDate: string;
+  endDate: string;
+  page: number;
+  limit: number;
+  sortBy?: string;
+  sortDir?: "asc" | "desc";
+}): Promise<PaginatedResponse<CreatedInvoice>> => {
+  const query = new URLSearchParams({
+    startDate: params.startDate,
+    endDate: params.endDate,
+    page: String(params.page),
+    limit: String(params.limit),
+  });
+  if (params.sortBy) query.append("sortBy", params.sortBy);
+  if (params.sortDir) query.append("sortDir", params.sortDir);
+
+  return fetchWithCredentials<PaginatedResponse<CreatedInvoice>>(
+    `${envVariables.API_URL}/sale-invoices/searchByDateRange?${query.toString()}`,
+    { method: "GET", headers: { "Content-Type": "application/json" } }
+  );
 };
 
 export const viewSaleInvoicePDF = async (id: string): Promise<void> => {

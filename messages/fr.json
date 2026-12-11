@@ -191,6 +191,7 @@
     "alerts": {
       "noClientId": "ID de client non disponible",
       "updateSuccess": "Client mis à jour correctement",
+      "confirmRemoveAllFarms": "Vous allez supprimer toutes les fermes de ce client ({count}). Voulez-vous continuer ?",
       "updateError": "Erreur de mise à jour du client"
     },
     "errors": {

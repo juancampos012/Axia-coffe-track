@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useCallback } from "react";
+import { usePaginatedFetch } from "@/hooks/usePaginatedFetch";
 import { useTranslations, useLocale } from "next-intl";
 import { useRouter } from "next/navigation";
 
@@ -14,7 +15,7 @@ import { saveAs } from "file-saver";
 
 import EmptyState from '@/components/molecules/EmptyState';
 import CustomTable from "@/components/organisms/CustomTable";
-import { deleteSaleInvoice, searchInvoicesByDateRange, viewSaleInvoicePDF, updateSaleInvoiceItem } from "@/lib/api-saleInvoce";
+import { deleteSaleInvoice, searchInvoicesByDateRange, searchInvoicesByDateRangePage, viewSaleInvoicePDF, updateSaleInvoiceItem } from "@/lib/api-saleInvoce";
 import { getCashMovements } from "@/lib/api-analytics";
 import TableFilter from "@/components/molecules/TableFilter";
 import SearchBarUniversal from "@/components/molecules/SearchBar";
@@ -45,6 +46,16 @@ const darkPickerTheme = createTheme({
   },
 });
 
+const PAGE_SIZE = 10;
+
+// Columna de la tabla -> campo por el que ordena el servidor
+const SORT_FIELDS: Record<string, string> = {
+  id: "id",
+  cliente: "client",
+  fecha: "date",
+  total: "totalPrice",
+};
+
 export default function ScreenInvoices() {
   const router = useRouter();
   const locale = useLocale();
@@ -53,12 +64,12 @@ export default function ScreenInvoices() {
   const { refreshBalance } = useBalance();
 
   const [currentSort, setCurrentSort] = useState<{ field: string; direction: 'asc' | 'desc' } | null>(null);
-  const [invoices, setInvoices] = useState<{ [key: string]: string }[]>([]);
-  const [invoicesXlsx, setInvoicesXlsx] = useState<any[]>([]);
-  const [isLoading, setIsLoading] = useState(false);
   const [startDate, setStartDate] = useState<Dayjs | null>(null);
   const [endDate, setEndDate] = useState<Dayjs | null>(null);
-  const [hasSearched, setHasSearched] = useState(false);
+  // Rango de la última búsqueda (lo que se muestra en la tabla y se exporta)
+  const [range, setRange] = useState<{ start: string; end: string } | null>(null);
+  const [isExporting, setIsExporting] = useState(false);
+  const hasSearched = range !== null;
 
   type EditableItem = {
     saleProductInvoiceId: string;
@@ -78,32 +89,36 @@ export default function ScreenInvoices() {
     { label: t("headers.total"), key: "total" },
   ];
 
-  const fetchInvoicesByDateRange = async (start: string, end: string) => {
-    if (!start || !end) return;
-    setIsLoading(true);
-    setHasSearched(true);
-    try {
-      const res = await searchInvoicesByDateRange(start, end);
-      if (res && Array.isArray(res)) {
-        setInvoicesXlsx(res);
-        const formatted = res.map((invoice) => ({
-          id: invoice.id,
-          cliente: `${invoice.client?.firstName || "Nombre"} ${invoice.client?.lastName || "Desconocido"}`,
-          fecha: new Date(invoice.date).toLocaleDateString(),
-          total: `$${(invoice.totalPrice || 0).toLocaleString("es-CO", { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`,
-        }));
-        setInvoices(formatted);
-      }
-    } catch (err) {
-      console.error("Error al obtener facturas:", err);
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  // Paginación y orden en el servidor: 10 facturas por página
+  const fetchPage = useCallback(
+    async (page: number, limit: number) => {
+      if (!range) return { data: [], total: 0, page: 1, totalPages: 1 };
+      return searchInvoicesByDateRangePage({
+        startDate: range.start,
+        endDate: range.end,
+        page,
+        limit,
+        sortBy: currentSort ? SORT_FIELDS[currentSort.field] : undefined,
+        sortDir: currentSort?.direction,
+      });
+    },
+    [range, currentSort]
+  );
+
+  const {
+    data: pageInvoices, loading: isLoading, error, page, totalPages, total, goToPage, refresh,
+  } = usePaginatedFetch<any>(fetchPage, PAGE_SIZE, [range, currentSort]);
+
+  const invoices = pageInvoices.map((invoice) => ({
+    id: invoice.id,
+    cliente: `${invoice.client?.firstName || "Nombre"} ${invoice.client?.lastName || "Desconocido"}`,
+    fecha: new Date(invoice.date).toLocaleDateString(),
+    total: `$${Number(invoice.totalPrice || 0).toLocaleString("es-CO", { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`,
+  }));
 
   const handleDateSearch = () => {
     if (startDate && endDate) {
-      fetchInvoicesByDateRange(startDate.format("YYYY-MM-DD"), endDate.format("YYYY-MM-DD"));
+      setRange({ start: startDate.format("YYYY-MM-DD"), end: endDate.format("YYYY-MM-DD") });
     }
   };
 
@@ -111,20 +126,19 @@ export default function ScreenInvoices() {
     const today = dayjs();
     setStartDate(today);
     setEndDate(today);
-    fetchInvoicesByDateRange(today.format("YYYY-MM-DD"), today.format("YYYY-MM-DD"));
+    setRange({ start: today.format("YYYY-MM-DD"), end: today.format("YYYY-MM-DD") });
   };
 
   const handleClearSearch = () => {
     setStartDate(null);
     setEndDate(null);
-    setInvoices([]);
-    setHasSearched(false);
+    setRange(null);
   };
 
   const handleViewInvoice = (invoiceId: string) => router.push(`/${locale}/sales/sales-invoices/${invoiceId}`);
 
   const handleEditInvoice = (invoiceId: string) => {
-    const invoice = invoicesXlsx.find((inv) => inv.id === invoiceId);
+    const invoice = pageInvoices.find((inv) => inv.id === invoiceId);
     const items = invoice?.invoiceProducts || [];
     if (items.length === 0) {
       alert("Esta factura no tiene productos para editar.");
@@ -159,9 +173,7 @@ export default function ScreenInvoices() {
         })),
       });
       if (user?.tenantId) await refreshBalance(user.tenantId);
-      if (startDate && endDate) {
-        await fetchInvoicesByDateRange(startDate.format("YYYY-MM-DD"), endDate.format("YYYY-MM-DD"));
-      }
+      refresh();
       setEditingInvoice(null);
       setEditItems([]);
     } catch (err: any) {
@@ -184,7 +196,9 @@ export default function ScreenInvoices() {
     if (!confirm("¿Eliminar esta factura? Esta acción no se puede deshacer.")) return;
     try {
       await deleteSaleInvoice(invoiceId);
-      setInvoices((prev) => prev.filter((inv) => inv.id !== invoiceId));
+      // Si era la última de la página, volver a la anterior
+      if (pageInvoices.length === 1 && page > 1) goToPage(page - 1);
+      else refresh();
     } catch (err: any) {
       console.error("Error eliminando la factura:", err);
       alert(err?.message || t("deleteError"));
@@ -193,14 +207,23 @@ export default function ScreenInvoices() {
 
   const handleSort = useCallback((field: string, direction: 'asc' | 'desc') => {
     setCurrentSort({ field, direction });
-    setInvoices(prev => [...prev].sort((a, b) => {
-      if (a[field] < b[field]) return direction === 'asc' ? -1 : 1;
-      if (a[field] > b[field]) return direction === 'asc' ? 1 : -1;
-      return 0;
-    }));
   }, []);
 
   const handleExportExcel = async () => {
+    if (!range || total === 0 || isExporting) return;
+    setIsExporting(true);
+    try {
+      await exportExcel(range);
+    } catch (err: any) {
+      console.error("Error al generar el Excel:", err);
+      alert(err?.message || "No se pudo generar el Excel.");
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const exportExcel = async ({ start, end }: { start: string; end: string }) => {
+    const invoicesXlsx: any[] = await searchInvoicesByDateRange(start, end);
     if (!invoicesXlsx.length) return;
     const workbook = new ExcelJS.Workbook();
     const allProducts = new Set<string>();
@@ -261,12 +284,9 @@ export default function ScreenInvoices() {
     grandTotalRow.font = { bold: true };
 
     // Ingresos (abonos que nos hacen) y egresos (gastos) del mismo rango de fechas
-    if (startDate && endDate) {
+    {
       try {
-        const { incomes, expenses } = await getCashMovements(
-          startDate.format("YYYY-MM-DD"),
-          endDate.format("YYYY-MM-DD")
-        );
+        const { incomes, expenses } = await getCashMovements(start, end);
 
         // Bloque de Ingresos: columnas E/F
         totalSheet.getCell(1, 5).value = "Ingresos";
@@ -336,18 +356,18 @@ export default function ScreenInvoices() {
 
         <button
           onClick={handleExportExcel}
-          disabled={!invoices.length}
+          disabled={!total || isExporting}
           className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl font-semibold text-sm transition-all duration-200"
           style={{
-            background: invoices.length ? 'linear-gradient(135deg, #1e3c8b 0%, #13275a 100%)' : 'rgba(255,255,255,0.05)',
-            color: invoices.length ? '#fff' : 'rgba(255,255,255,0.25)',
-            border: `1px solid ${invoices.length ? 'rgba(30,60,139,0.5)' : 'rgba(255,255,255,0.07)'}`,
-            boxShadow: invoices.length ? '0 4px 16px rgba(30,60,139,0.3)' : 'none',
-            cursor: invoices.length ? 'pointer' : 'not-allowed',
+            background: total ? 'linear-gradient(135deg, #1e3c8b 0%, #13275a 100%)' : 'rgba(255,255,255,0.05)',
+            color: total ? '#fff' : 'rgba(255,255,255,0.25)',
+            border: `1px solid ${total ? 'rgba(30,60,139,0.5)' : 'rgba(255,255,255,0.07)'}`,
+            boxShadow: total ? '0 4px 16px rgba(30,60,139,0.3)' : 'none',
+            cursor: total && !isExporting ? 'pointer' : 'not-allowed',
           }}
         >
-          <FileSpreadsheet size={15} />
-          Descargar Excel
+          {isExporting ? <Loader2 size={15} className="animate-spin" /> : <FileSpreadsheet size={15} />}
+          {isExporting ? "Generando..." : "Descargar Excel"}
         </button>
       </div>
 
@@ -423,7 +443,9 @@ export default function ScreenInvoices() {
       </div>
 
       {/* ── Contenido ── */}
-      {isLoading ? (
+      {error ? (
+        <p className="text-red-400 text-xs font-bold mt-4">Error al obtener facturas: {error}</p>
+      ) : isLoading && invoices.length === 0 ? (
         <p className="text-blue-400 text-xs font-bold uppercase tracking-widest mt-4">Cargando...</p>
       ) : !hasSearched ? (
         <div className="text-center py-20">
@@ -440,6 +462,13 @@ export default function ScreenInvoices() {
           options={true}
           data={invoices}
           contextType="invoices"
+          serverPagination={{
+            currentPage: page,
+            totalPages,
+            total,
+            onPageChange: goToPage,
+            loading: isLoading,
+          }}
           customActions={{
             view: handleViewInvoice,
             delete: handleDeleteInvoice,

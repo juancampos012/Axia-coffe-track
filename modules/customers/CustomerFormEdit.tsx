@@ -6,11 +6,37 @@ import { useTranslations } from "next-intl";
 import { useForm } from "react-hook-form";
 import Cookies from "js-cookie"; 
 
-import { ClientDAO } from "@/types/Api";
+import { ClientDAO, FarmDAO } from "@/types/Api";
 import Input from "@/components/atoms/Input";
 import { updateCustomer } from "@/request/users";
 import CustomButton from "@/components/atoms/CustomButton";
 import { customertEditSchema } from "@/schemes/customerEditScheme";
+import FarmFields, { FarmFormData } from "./FarmFields";
+
+// Los datos importados pueden traer campos vacíos: el formulario los muestra en blanco
+const toFormFarm = (farm: FarmDAO): FarmFormData => ({
+    id: farm.id,
+    name: farm.name ?? "",
+    vereda: farm.vereda ?? "",
+    totalHectares: (farm.totalHectares ?? "") as number,
+    coffeeHectares: (farm.coffeeHectares ?? "") as number,
+    coffeeTrees: (farm.coffeeTrees ?? "") as number,
+});
+
+// Forma comparable de una finca (los inputs numéricos pueden venir como string)
+type FarmPayload = Omit<FarmFormData, "id">;
+const toFarmPayload = ({ name, vereda, totalHectares, coffeeHectares, coffeeTrees }: FarmFormData): FarmPayload => ({
+    name, vereda, totalHectares, coffeeHectares, coffeeTrees,
+});
+const farmKey = (farm: FarmPayload) => JSON.stringify([
+    String(farm.name ?? "").trim(),
+    String(farm.vereda ?? "").trim(),
+    farm.totalHectares === ("" as unknown as number) || farm.totalHectares == null ? null : Number(farm.totalHectares),
+    farm.coffeeHectares === ("" as unknown as number) || farm.coffeeHectares == null ? null : Number(farm.coffeeHectares),
+    farm.coffeeTrees === ("" as unknown as number) || farm.coffeeTrees == null ? null : Number(farm.coffeeTrees),
+]);
+const sameFarms = (a: FarmPayload[], b: FarmPayload[]) =>
+    a.length === b.length && a.every((farm, i) => farmKey(farm) === farmKey(b[i]));
 
 // 1. Agregamos los campos al tipo de datos del formulario
 type CustomerFormData = {
@@ -22,11 +48,7 @@ type CustomerFormData = {
     secondLastName?: string; // Nuevo
     phone?: string;
     birthDate: string;
-    farmName: string;
-    farmVereda: string;
-    farmTotalHectares: number;
-    farmCoffeeHectares: number;
-    coffeeTrees: number;
+    farms: FarmFormData[];
 };
 
 // 2. Actualizamos la interfaz de las Props para que coincida con lo que envías desde la tabla
@@ -40,11 +62,7 @@ interface CustomerFormProps {
         secondLastName?: string; // Nuevo
         phone?: string;
         birthDate?: string;
-        farmName?: string;
-        farmVereda?: string;
-        farmTotalHectares?: number;
-        farmCoffeeHectares?: number;
-        coffeeTrees?: number;
+        farms?: FarmDAO[];
     };
     onSuccess?: () => void; 
     onClose?: () => void;
@@ -56,12 +74,13 @@ const CustomerFormEdit = forwardRef<HTMLFormElement, CustomerFormProps>(({ onSuc
 
     const {
         register,
+        control,
         handleSubmit,
         reset, 
-        setValue,
         formState: { errors, isSubmitting },
     } = useForm<CustomerFormData>({
         resolver: zodResolver(editCustomerSchema),
+        defaultValues: { farms: [] },
     }); 
 
     // 3. Cargamos los valores iniciales cuando se abre el modal
@@ -72,27 +91,23 @@ const CustomerFormEdit = forwardRef<HTMLFormElement, CustomerFormProps>(({ onSuc
                 ? client.identification.split('-')[1] 
                 : client.identification;
 
-            setValue('identification', formattedIdentification);
-            setValue('firstName', client.firstName);
-            setValue('middleName', client.middleName || "");
-            setValue('lastName', client.lastName);
-            setValue('secondLastName', client.secondLastName || "");
-            setValue('phone', client.phone || "");
-            // El backend puede devolver la fecha en ISO; el input date necesita YYYY-MM-DD
-            setValue('birthDate', client.birthDate ? client.birthDate.slice(0, 10) : "");
-            setValue('farmName', client.farmName || "");
-            setValue('farmVereda', client.farmVereda || "");
-            if (client.farmTotalHectares != null) setValue('farmTotalHectares', client.farmTotalHectares);
-            if (client.farmCoffeeHectares != null) setValue('farmCoffeeHectares', client.farmCoffeeHectares);
-            if (client.coffeeTrees != null) setValue('coffeeTrees', client.coffeeTrees);
-            
-            if (client.id) {
-                setValue('id', client.id);
-            }
+            // reset (no setValue) para que useFieldArray reciba la lista de fincas
+            reset({
+                id: client.id,
+                identification: formattedIdentification,
+                firstName: client.firstName,
+                middleName: client.middleName || "",
+                lastName: client.lastName,
+                secondLastName: client.secondLastName || "",
+                phone: client.phone || "",
+                // El backend puede devolver la fecha en ISO; el input date necesita YYYY-MM-DD
+                birthDate: client.birthDate ? client.birthDate.slice(0, 10) : "",
+                farms: (client.farms ?? []).map(toFormFarm),
+            });
         } else {
-            reset();
+            reset({ farms: [] });
         }
-    }, [client, reset, setValue]);      
+    }, [client, reset]);      
 
     const onSubmit = async (data: CustomerFormData) => {
         if (!client?.id) {
@@ -100,8 +115,19 @@ const CustomerFormEdit = forwardRef<HTMLFormElement, CustomerFormProps>(({ onSuc
             return;
         }
     
+        // El backend reemplaza todas las fincas cuando recibe `farms`:
+        // solo se envían si cambiaron, para no tocarlas al editar otros datos.
+        const originalFarms = (client.farms ?? []).map(toFormFarm).map(toFarmPayload);
+        const newFarms = data.farms.map(toFarmPayload);
+        const farmsChanged = !sameFarms(originalFarms, newFarms);
+
+        if (farmsChanged && originalFarms.length > 0 && newFarms.length === 0) {
+            const ok = window.confirm(t("alerts.confirmRemoveAllFarms", { count: originalFarms.length }));
+            if (!ok) return;
+        }
+
         try {
-            // 4. Enviamos el objeto completo al backend
+            // 4. Enviamos el objeto al backend (fincas solo si cambiaron)
             const requestBody: ClientDAO = {
                 id: client.id,
                 tenantId: "", // El backend suele tomar esto del token
@@ -112,11 +138,7 @@ const CustomerFormEdit = forwardRef<HTMLFormElement, CustomerFormProps>(({ onSuc
                 secondLastName: data.secondLastName,
                 phone: data.phone || "",
                 birthDate: data.birthDate,
-                farmName: data.farmName,
-                farmVereda: data.farmVereda,
-                farmTotalHectares: data.farmTotalHectares,
-                farmCoffeeHectares: data.farmCoffeeHectares,
-                coffeeTrees: data.coffeeTrees,
+                ...(farmsChanged ? { farms: newFarms } : {}),
             };
     
             const response = await updateCustomer(requestBody, client.id);
@@ -195,36 +217,9 @@ const CustomerFormEdit = forwardRef<HTMLFormElement, CustomerFormProps>(({ onSuc
                 {errors.birthDate && <p className="text-red-500 text-xs">{errors.birthDate.message}</p>}
             </div>
 
-            {/* Datos de la finca */}
-            <div>
-                <label className="text-[10px] font-bold uppercase tracking-widest block mb-1" style={{ color: "rgba(255,255,255,0.4)" }}>Nombre de la Finca*</label>
-                <Input type="text" {...register("farmName")} />
-                {errors.farmName && <p className="text-red-500 text-xs">{errors.farmName.message}</p>}
-            </div>
-
-            <div>
-                <label className="text-[10px] font-bold uppercase tracking-widest block mb-1" style={{ color: "rgba(255,255,255,0.4)" }}>Vereda de la Finca*</label>
-                <Input type="text" {...register("farmVereda")} />
-                {errors.farmVereda && <p className="text-red-500 text-xs">{errors.farmVereda.message}</p>}
-            </div>
-
-            <div>
-                <label className="text-[10px] font-bold uppercase tracking-widest block mb-1" style={{ color: "rgba(255,255,255,0.4)" }}>Hectáreas Totales*</label>
-                <Input type="number" step="0.01" min="0" {...register("farmTotalHectares")} />
-                {errors.farmTotalHectares && <p className="text-red-500 text-xs">{errors.farmTotalHectares.message}</p>}
-            </div>
-
-            <div>
-                <label className="text-[10px] font-bold uppercase tracking-widest block mb-1" style={{ color: "rgba(255,255,255,0.4)" }}>Hectáreas en Café*</label>
-                <Input type="number" step="0.01" min="0" {...register("farmCoffeeHectares")} />
-                {errors.farmCoffeeHectares && <p className="text-red-500 text-xs">{errors.farmCoffeeHectares.message}</p>}
-            </div>
-
-            <div>
-                <label className="text-[10px] font-bold uppercase tracking-widest block mb-1" style={{ color: "rgba(255,255,255,0.4)" }}>Número de Árboles de Café*</label>
-                <Input type="number" step="1" min="0" {...register("coffeeTrees")} />
-                {errors.coffeeTrees && <p className="text-red-500 text-xs">{errors.coffeeTrees.message}</p>}
-            </div>
+            {/* Fincas del cliente */}
+            {/* eslint-disable-next-line @typescript-eslint/no-explicit-any */}
+            <FarmFields control={control as any} register={register as any} errors={errors as any} />
 
             <div className="col-span-2 flex justify-end gap-2 mt-4">
                 <CustomButton text={t("buttons.close")} variant="ghost" typeButton="button" onClickButton={onSuccess}  />

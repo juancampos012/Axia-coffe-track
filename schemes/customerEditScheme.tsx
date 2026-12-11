@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { useTranslations } from "next-intl";
 
-import { customerFarmFields, isCoffeeHectaresValid, coffeeHectaresError } from "./customerScheme";
+import { customerFarmFields } from "./customerScheme";
 
 export const customertEditSchema = (t: ReturnType<typeof useTranslations>) => z.object({
     firstName: z.string()
@@ -49,4 +49,4 @@ export const customertEditSchema = (t: ReturnType<typeof useTranslations>) => z.
             .or(z.literal("")),
 
     ...customerFarmFields,
-}).refine(isCoffeeHectaresValid, coffeeHectaresError);
+});

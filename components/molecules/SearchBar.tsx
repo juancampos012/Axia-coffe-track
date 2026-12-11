@@ -27,6 +27,8 @@ interface SearchBarUniversalProps {
   placeholder?: string;
   supplierIdFilter?: string | null; 
   searchType: "employees" | "products" | "suppliers" | "clients" | "invoices";
+  /** false = solo campo de texto: no consulta el servidor (la pantalla filtra por su cuenta) */
+  remote?: boolean;
 }
 
 function debounce<U extends unknown[], R>(
@@ -49,7 +51,8 @@ const SearchBarUniversal: React.FC<SearchBarUniversalProps> = ({
   disabled,
   searchType,
   resetTrigger,
-  supplierIdFilter
+  supplierIdFilter,
+  remote = true,
 }) => {
   const [showResultsInternal, setShowResultsInternal] = useState(showResults);
   const [searchTerm, setSearchTerm] = useState("");
@@ -127,8 +130,8 @@ const SearchBarUniversal: React.FC<SearchBarUniversalProps> = ({
   );
 
   useEffect(() => {
-    debounceSearch(searchTerm);
-  }, [searchTerm, debounceSearch]);
+    if (remote) debounceSearch(searchTerm);
+  }, [searchTerm, debounceSearch, remote]);
 
   const handleSearch = (e: React.ChangeEvent<HTMLInputElement>) => {
     const term = e.target.value;
@@ -143,6 +146,7 @@ const SearchBarUniversal: React.FC<SearchBarUniversalProps> = ({
 
   const clearSearch = () => {
     setSearchTerm("");
+    if (onSearchTermChange) onSearchTermChange("");
     setResults([]);
     setShowResultsInternal(false);
   };

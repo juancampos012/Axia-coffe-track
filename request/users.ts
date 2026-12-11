@@ -1,4 +1,5 @@
 import { ClientDAO, EmployeeDAO } from "@/types/Api";
+import type { PaginatedResponse } from "@/hooks/usePaginatedFetch";
 
 const API_BASE_URL = `${process.env.NEXT_PUBLIC_API_URL}`;
 
@@ -92,6 +93,26 @@ export const getListCustomers = async (): Promise<ClientDAO[]> => {
 
   const data: ClientDAO[] = await response.json();
   return data;
+};
+
+/** Una página de clientes (paginación, búsqueda y orden en el servidor) */
+export const getCustomersPage = async (params: {
+  page: number;
+  limit: number;
+  search?: string;
+  sortBy?: string;
+  sortDir?: 'asc' | 'desc';
+}): Promise<PaginatedResponse<ClientDAO>> => {
+  const query = new URLSearchParams({ page: String(params.page), limit: String(params.limit) });
+  if (params.search) query.append('search', params.search);
+  if (params.sortBy) query.append('sortBy', params.sortBy);
+  if (params.sortDir) query.append('sortDir', params.sortDir);
+
+  const response = await fetchWithCredentials(`${API_BASE_URL}/clients?${query.toString()}`, {
+    method: 'GET',
+    headers: { 'Content-Type': 'application/json' },
+  });
+  return response.json();
 };
 
 export const deleteCustomers = async (id: string): Promise<void> => {
